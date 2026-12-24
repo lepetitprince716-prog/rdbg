@@ -9,6 +9,15 @@ Server. Diagnostics (`rdbg doctor`) and an optional ComfyUI service module (`rdb
 available. `rdbg comfy` has not yet been run against a real Windows host; see
 [ComfyUI service](#comfyui-service-optional).
 
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lepetitprince716-prog/rdbg/main/install.sh | sh
+```
+
+Prebuilt for macOS on Apple silicon and for Linux on x86_64 and aarch64. The script checks the
+download and puts `rdbg` in `~/.local/bin`. [Other ways to install](docs/install.md).
+
 ## Usage
 
 ```text

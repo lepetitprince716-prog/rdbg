@@ -4,10 +4,17 @@
 The script travels as a UTF-16LE Base64 payload on stdin behind a small fixed bootstrap, so local
 shell quoting, `cmd.exe` and the Windows command-line length limit cannot change it.
 
-Status: early. The controller runs on macOS or Linux; the remote host is Windows with OpenSSH
-Server. Diagnostics (`rdbg doctor`) and an optional ComfyUI service module (`rdbg comfy`) are
-available. `rdbg comfy` has not yet been run against a real Windows host; see
-[ComfyUI service](#comfyui-service-optional).
+You run it on macOS or Linux; the remote host is Windows with OpenSSH Server. It can also check the
+host's health (`rdbg doctor`) and manage a ComfyUI service there (`rdbg comfy`).
+
+## Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lepetitprince716-prog/rdbg/main/install.sh | sh
+```
+
+Prebuilt for macOS on Apple silicon and for Linux on x86_64 and aarch64. The script checks the
+download and puts `rdbg` in `~/.local/bin`. [Other ways to install](docs/install.md).
 
 ## Usage
 
@@ -75,10 +82,9 @@ Hosts live in `hosts.toml`, found through `--config PATH`, then `$RDBG_CONFIG`, 
 Each `[hosts.ALIAS]` table takes `ssh` (an ssh_config alias, required), `ssh_bin` (default
 `ssh`) and `no_ssh_opts` (default `false`). An optional `[hosts.ALIAS.comfy]` table takes `port`
 (default 8188), `expected_service`, `expected_version` and `python`. Unknown keys are rejected.
-`expected_service` must be 1-64 characters of `A-Za-z0-9._-` for every command; earlier versions
-checked this only for `rdbg comfy`, so a `doctor`-only config with another name now fails to load.
-These values are prepended to the probe as `$ComfyPort`, `$ExpectedService`,
-`$ExpectedComfyVersion` and `$CanonicalPython`, single-quoted, or `$null` when absent.
+`expected_service` must be 1-64 characters of `A-Za-z0-9._-`. These values are prepended to the
+probe as `$ComfyPort`, `$ExpectedService`, `$ExpectedComfyVersion` and `$CanonicalPython`,
+single-quoted, or `$null` when absent.
 
 - `list` prints `rdbg.doctor.capabilities.v1`: the configured aliases and the probe table.
 - `ALIAS PROBE` prints `rdbg.doctor.result.v1`. One probe runs per alias at a time; the lock is
@@ -88,12 +94,52 @@ These values are prepended to the probe as `$ComfyPort`, `$ExpectedService`,
 - `validate` reads that saved `rdbg.result.v1` JSON and applies the same checks as a live run.
   `--stderr FILE` supplies the local stderr captured with it.
 
-The result carries `target`, `probe`, `ok`, `healthy`, `summary`, `error_class`, `message`,
-`duration_ms`, `process_exit_code`, `rdbg_exit_code`, `observation`, `stdout`, `stderr` and their
-`*_truncated` flags. When the observation validates, `stdout` is `null`. `stderr` is the remote
-stderr, or the local stderr when the remote one is empty. Both are capped at 32000 Unicode code
-points, followed by `\n...[truncated]` when cut. `ok` with `healthy: false` means the probe ran
-and found a problem; the exit code is still 0.
+For example, `rdbg doctor box-a comfyui` prints this on one line (formatted here; each probe has its
+own `observation`):
+
+```json
+{
+  "duration_ms": 1840,
+  "error_class": null,
+  "healthy": false,
+  "message": null,
+  "observation": {
+    "base_uri": "http://127.0.0.1:8188",
+    "devices": [
+      {
+        "name": "cuda:0 NVIDIA GeForce RTX 4090 : cudaMallocAsync",
+        "type": "cuda",
+        "vram_free_mb": 22310,
+        "vram_total_mb": 24564
+      }
+    ],
+    "error": null,
+    "expected_version": "0.48.0",
+    "healthy": false,
+    "queue_pending": 0,
+    "queue_running": 1,
+    "reachable": true,
+    "schema": "rdbg.doctor.comfyui.v1",
+    "version": "0.45.0",
+    "version_matches": false
+  },
+  "ok": true,
+  "probe": "comfyui",
+  "process_exit_code": 0,
+  "rdbg_exit_code": 0,
+  "schema": "rdbg.doctor.result.v1",
+  "stderr": "",
+  "stderr_truncated": false,
+  "stdout": null,
+  "stdout_truncated": false,
+  "summary": "probe completed; unhealthy observation",
+  "target": "box-a"
+}
+```
+
+`ok` with `healthy: false` means the probe ran and found a problem, here an unexpected ComfyUI
+version; the exit code is still 0. When a run fails, `observation` is `null` and `stdout` holds any
+output from the host.
 
 Besides the codes above, `rdbg doctor` exits with:
 
@@ -113,12 +159,9 @@ A failed run keeps the error class and exit code (20-25) of the underlying `rdbg
 
 `rdbg comfy` manages a ComfyUI that is already installed on the host. It never installs ComfyUI
 itself; for that, use `comfy install` from [comfy-cli](https://github.com/Comfy-Org/comfy-cli).
-comfy-cli is GPL-licensed: rdbg links to it and does not include or copy any of its code.
 
-Not yet verified on a real host: none of the `rdbg comfy` actions (`status`, `restart`,
-`install-service`, `uninstall-service`) has been run against a real Windows machine. They are
-tested only under PowerShell 7 with mocked cmdlets (`crates/rdbg/tests/comfy_pwsh.rs`) and with a
-fake `ssh`. Try `install-service` on a test instance before relying on it.
+`rdbg comfy` has been tested with mocks only, not on a real Windows host. Try it on a test instance
+first.
 
 ```text
 rdbg comfy [--config PATH] ALIAS status
@@ -131,16 +174,49 @@ rdbg comfy shawl
 ```
 
 Each action runs one fixed script, `crates/rdbg/remote/comfy-service.ps1`, under Windows
-PowerShell 5.1. The script never prompts, never elevates through UAC and never kills a process.
-It prints one observation with schema `rdbg.comfy.ACTION.v1`, carrying `outcome` (`done`,
-`refused` or `failed`), `changed`, `reasons` (stable snake_case identifiers), `service` (`name`,
-`present`, `status`, `pid`, `start_type`, `error`; `null` without `expected_service`), `listener`
-(`port`, `listening`, `owner_pids`, `all_owners_service_bound`, `error`) and `live` (`reachable`,
-`base_uri`, `version`, `expected_version`, `version_matches`, `error`). `restart` adds `ready`,
-`install-service` adds `ready`, `rolled_back`, `start_type`, `log_dir` and `conflicts`, and
-`uninstall-service` adds `removed`. rdbg wraps it in `rdbg.comfy.result.v1`, shaped like the
-doctor result with `action` instead of `probe` and an `outcome` field; `ok` is true only for
-outcome `done`. One remote operation runs per alias at a time, on the same lock as the doctor.
+PowerShell 5.1. The script never prompts, never elevates through UAC and never kills a process. One
+remote operation runs per alias at a time, on the same lock as the doctor.
+
+It prints the same kind of JSON object as `rdbg doctor`, with `action` and `outcome` in place of
+`probe` and `healthy`. For `rdbg comfy box-a status`, `observation` looks like this:
+
+```json
+{
+  "changed": false,
+  "listener": {
+    "all_owners_service_bound": true,
+    "error": null,
+    "listening": true,
+    "owner_pids": [
+      7312
+    ],
+    "port": 8188
+  },
+  "live": {
+    "base_uri": "http://127.0.0.1:8188",
+    "error": null,
+    "expected_version": "0.48.0",
+    "reachable": true,
+    "version": "0.48.0",
+    "version_matches": true
+  },
+  "outcome": "done",
+  "reasons": [],
+  "schema": "rdbg.comfy.status.v1",
+  "service": {
+    "error": null,
+    "name": "ComfyUI",
+    "pid": 7204,
+    "present": true,
+    "start_type": "Auto",
+    "status": "Running"
+  }
+}
+```
+
+`outcome` is `done`, `refused` or `failed`, and `ok` is true only for `done`; `reasons` says what is
+wrong. The other actions add their own fields, such as `ready` for `restart` and `install-service`
+and `removed` for `uninstall-service`.
 
 | Action | Timeout (s) | Needs | Does |
 |---|---|---|---|
@@ -151,9 +227,8 @@ outcome `done`. One remote operation runs per alias at a time, on the same lock 
 
 The `[hosts.ALIAS.comfy]` table takes, besides the doctor keys: `root` (the directory holding
 `main.py`), `listen` (default `127.0.0.1`) and `args` (extra ComfyUI arguments; each non-empty,
-without `"` or control characters). `expected_service` names the Windows service (1-64 characters
-of `A-Za-z0-9._-`, as above). A key an action needs but lacks is a `config` error
-before `ssh` starts.
+without `"` or control characters). `expected_service` names the Windows service. A key an action
+needs but lacks is a `config` error before `ssh` starts.
 
 `restart` refuses, changing nothing, when the session is not an administrator, when the service
 is missing, or when a process outside the service's process tree holds the port (a rogue
@@ -219,9 +294,3 @@ cargo test --locked
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option.
-
-## Privacy guard
-
-This repository is public. `tools/privacy_scan.py` runs from the git hooks in `.githooks/` and in
-CI; see [tools/README.md](tools/README.md). Enable the hooks once per clone with
-`git config core.hooksPath .githooks`.
